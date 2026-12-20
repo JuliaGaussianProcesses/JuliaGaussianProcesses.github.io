@@ -1,2 +1,4 @@
 __site
 .vscode
+aggregate/Manifest.toml
+aggregate/build/
