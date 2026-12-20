@@ -1,4 +1,5 @@
 name: Build and Deploy
+
 on:
   push:
     branches:
@@ -6,26 +7,50 @@ on:
   pull_request:
     branches:
       - main
+  # The packages deploy their docs on their own; rebuild daily to pick up new versions.
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+  # A package can trigger a rebuild right after deploying its docs:
+  #   gh api repos/JuliaGaussianProcesses/JuliaGaussianProcesses.github.io/dispatches -f event_type=docs-updated
+  repository_dispatch:
+    types: [docs-updated]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout
-      uses: actions/checkout@v2
-      with:
-        persist-credentials: false
-    - name: Deploy (preview)
-      if: github.event_name == 'pull_request' && github.repository == github.event.pull_request.head.repo.full_name # if this build is a PR build and the PR is NOT from a fork
-      uses: JamesIves/github-pages-deploy-action@releases/v3
-      with:
-        BRANCH: gh-preview
-        FOLDER: .
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        TARGET_FOLDER: "previews/PR${{ github.event.number }}"
-    - name: Deploy (main)
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-      uses: JamesIves/github-pages-deploy-action@releases/v3
-      with:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        BRANCH: gh-pages
-        FOLDER: .
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v3
+      - name: Install dependencies
+        run: julia --color=yes --project=aggregate -e 'using Pkg; Pkg.instantiate()'
+      - name: Build aggregated docs
+        run: julia --color=yes --project=aggregate aggregate/make.jl
+        env:
+          ROOTPATH: ${{ github.event_name == 'pull_request' && format('/previews/PR{0}/', github.event.number) || '/' }}
+      - name: Deploy (preview)
+        if: github.event_name == 'pull_request' && github.repository == github.event.pull_request.head.repo.full_name # PR is NOT from a fork
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-preview
+          folder: aggregate/build
+          target-folder: previews/PR${{ github.event.number }}
+      - name: Deploy (main)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: aggregate/build
+          single-commit: true
